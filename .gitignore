@@ -1,0 +1,18 @@
+# Virtual Environment
+venv/
+.env
+
+# Chroma Vector DB
+chroma_memory/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Mac
+.DS_Store
+
+# Streamlit cache
+.streamlit/
+
+dev_tools/
