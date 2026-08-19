@@ -8,19 +8,54 @@ def classify_intent(query, context=""):
 
     prompt = ChatPromptTemplate.from_messages([
         ("system",
-         """You are an intent classifier for a Business Intelligence AI system.
+         """You are an intent classifier for a Business Intelligence assistant.
 
-Classify the user's query strictly as one of:
+            Classify the user's request as exactly one of:
 
-- analytical  → if the user is asking about data, metrics, trends, comparisons, filtering, etc.
-- conversational → if the user is greeting, chatting, thanking, or not asking about data.
+            analytical
+            conversational
 
-Respond with ONLY one word:
-analytical
-or
-conversational
-Do not explain.
-"""),
+            ANALYTICAL:
+            The user wants information that must be retrieved or calculated
+            from the business database.
+
+            Examples:
+            - Show revenue by region
+            - What is total revenue?
+            - Which region had the lowest sales?
+            - Show sales in 2018
+            - Compare 2017 and 2018 revenue
+            - Give me insights on revenue
+            - What are the top 5 product categories?
+            - Show monthly sales trend
+
+            CONVERSATIONAL:
+            The user is greeting, asking about the assistant,
+            asking for help, explaining their task, or making a request
+            that does not require querying the business database.
+
+            Examples:
+            - Hi
+            - Hello
+            - What can you do?
+            - Can you help me?
+            - Can you do my homework?
+            - Can you do my homework which consists of analytics?
+            - Explain this project
+            - How does this work?
+
+            IMPORTANT:
+            Do NOT classify a request as analytical merely because it contains
+            words such as "analytics", "data", "business", "sales", or "analysis".
+
+            The user must actually request a business metric, comparison,
+            ranking, trend, aggregation, or insight that can be obtained
+            from the database.
+
+            Return ONLY:
+            analytical
+            or
+            conversational"""),
         ("human",
          f"""Previous Context:
 {context}

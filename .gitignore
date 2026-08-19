@@ -1,5 +1,5 @@
 # Virtual Environment
-venv/
+.venv/
 .env
 
 # Chroma Vector DB
@@ -16,3 +16,5 @@ __pycache__/
 .streamlit/
 
 dev_tools/
+README.md
+

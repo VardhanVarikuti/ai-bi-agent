@@ -1,87 +1,206 @@
+import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-import pandas as pd
-
-def detect_chart_type(df: pd.DataFrame):
-
-    numeric_cols = df.select_dtypes(include=["number"]).columns.tolist()
-    col_names = [col.lower() for col in df.columns]
-
-    # KPI card (single value)
-    if len(df) == 1 and len(numeric_cols) == 1:
-        return "kpi"
-
-    # Time-series detection (year/month/date in column name)
-    if any("year" in col or "month" in col or "date" in col for col in col_names):
-        if len(numeric_cols) >= 1:
-            return "line"
-
-    # Category vs numeric
-    if len(df.columns) == 2 and len(numeric_cols) == 1:
-        return "bar"
-
-    return "table"
 
 
-def generate_chart(df: pd.DataFrame):
+def generate_chart(df):
 
-    chart_type = detect_chart_type(df)
+    if df is None or df.empty:
+        return None
 
-    if chart_type == "kpi":
+    df = df.copy()
+
+    # ---------------------------------------------------------
+    # 1. Single numeric KPI
+    # ---------------------------------------------------------
+    if len(df) == 1 and len(df.columns) == 1:
+
         value = df.iloc[0, 0]
-        fig = go.Figure()
-        fig.add_trace(go.Indicator(
-            mode="number",
-            value=value,
-            title={"text": df.columns[0]}
-        ))
-        fig.update_layout(height=300)
-        return fig
 
-    elif chart_type == "line":
+        if pd.api.types.is_numeric_dtype(df.iloc[:, 0]):
 
-        df_copy = df.copy()
-
-        # If year and month exist → multi-line chart
-        if "year" in df_copy.columns and "month" in df_copy.columns:
-            df_copy["year"] = df_copy["year"].astype(int)
-            df_copy["month"] = df_copy["month"].astype(int)
-
-            df_copy = df_copy.sort_values(["year", "month"])
-
-            y_col = df_copy.select_dtypes(include=["number"]).columns[-1]
-
-            fig = px.line(
-                df_copy,
-                x="month",
-                y=y_col,
-                color="year",
-                markers=True
+            fig = go.Figure(
+                go.Indicator(
+                    mode="number",
+                    value=float(value),
+                    title={"text": str(df.columns[0]).replace("_", " ").title()}
+                )
             )
 
-            fig.update_layout(xaxis=dict(tickmode="linear"))
+            fig.update_layout(height=250)
 
-        # If only year exists
-        elif "year" in df_copy.columns:
-            df_copy["year"] = df_copy["year"].astype(int)
-            df_copy = df_copy.sort_values("year")
+            return fig
 
-            y_col = df_copy.select_dtypes(include=["number"]).columns[-1]
+        return None
 
-            fig = px.line(df_copy, x="year", y=y_col, markers=True)
+    # ---------------------------------------------------------
+    # 2. Single row with categorical + numeric value
+    # ---------------------------------------------------------
+    if len(df) == 1 and len(df.columns) >= 2:
 
-        else:
-            x_col = df_copy.columns[0]
-            y_col = df_copy.select_dtypes(include=["number"]).columns[-1]
-            fig = px.line(df_copy, x=x_col, y=y_col, markers=True)
+        numeric_columns = df.select_dtypes(
+            include="number"
+        ).columns.tolist()
 
-        return fig
+        categorical_columns = [
+            col for col in df.columns
+            if col not in numeric_columns
+        ]
 
-    elif chart_type == "bar":
-        x_col = df.columns[0]
-        y_col = df.columns[1]
+        if numeric_columns and categorical_columns:
 
-        fig = px.bar(df, x=x_col, y=y_col)
+            category_col = categorical_columns[0]
+            value_col = numeric_columns[0]
+
+            category = str(df.iloc[0][category_col])
+            value = float(df.iloc[0][value_col])
+
+            fig = go.Figure(
+                go.Indicator(
+                    mode="number",
+                    value=value,
+                    title={
+                        "text": f"{value_col.replace('_', ' ').title()}<br>{category_col.replace('_', ' ').title()}: {category}"
+                    }
+                )
+            )
+
+            fig.update_layout(height=250)
+
+            return fig
+
+    # ---------------------------------------------------------
+    # 3. Two-column categorical + numeric data
+    # ---------------------------------------------------------
+    if len(df.columns) == 2:
+
+        col1, col2 = df.columns
+
+        if (
+            pd.api.types.is_numeric_dtype(df[col2])
+            and not pd.api.types.is_numeric_dtype(df[col1])
+        ):
+
+            fig = px.bar(
+                df,
+                x=col1,
+                y=col2,
+                title=f"{col2.replace('_', ' ').title()} by {col1.replace('_', ' ').title()}"
+            )
+
+            fig.update_layout(
+                xaxis_title=col1.replace("_", " ").title(),
+                yaxis_title=col2.replace("_", " ").title()
+            )
+
+            return fig
+
+        if (
+            pd.api.types.is_numeric_dtype(df[col1])
+            and not pd.api.types.is_numeric_dtype(df[col2])
+        ):
+
+            fig = px.bar(
+                df,
+                x=col2,
+                y=col1,
+                title=f"{col1.replace('_', ' ').title()} by {col2.replace('_', ' ').title()}"
+            )
+
+            return fig
+
+    # ---------------------------------------------------------
+    # 4. Time series
+    # ---------------------------------------------------------
+    if "year" in df.columns and "month" in df.columns:
+
+        df["date"] = pd.to_datetime(
+            df["year"].astype(int).astype(str)
+            + "-"
+            + df["month"].astype(int).astype(str)
+            + "-01"
+        )
+
+        numeric_columns = df.select_dtypes(
+            include="number"
+        ).columns.tolist()
+
+        numeric_columns = [
+            col for col in numeric_columns
+            if col not in ["year", "month"]
+        ]
+
+        if numeric_columns:
+
+            value_col = numeric_columns[0]
+
+            fig = px.line(
+                df,
+                x="date",
+                y=value_col,
+                markers=True,
+                title=f"{value_col.replace('_', ' ').title()} Trend"
+            )
+
+            fig.update_layout(
+                xaxis_title="Date",
+                yaxis_title=value_col.replace("_", " ").title()
+            )
+
+            return fig
+
+    # ---------------------------------------------------------
+    # 5. Yearly trend
+    # ---------------------------------------------------------
+    if "year" in df.columns:
+
+        numeric_columns = df.select_dtypes(
+            include="number"
+        ).columns.tolist()
+
+        numeric_columns = [
+            col for col in numeric_columns
+            if col != "year"
+        ]
+
+        if numeric_columns:
+
+            value_col = numeric_columns[0]
+
+            fig = px.line(
+                df,
+                x="year",
+                y=value_col,
+                markers=True,
+                title=f"{value_col.replace('_', ' ').title()} by Year"
+            )
+
+            return fig
+
+    # ---------------------------------------------------------
+    # 6. Generic fallback
+    # ---------------------------------------------------------
+    numeric_columns = df.select_dtypes(
+        include="number"
+    ).columns.tolist()
+
+    categorical_columns = [
+        col for col in df.columns
+        if col not in numeric_columns
+    ]
+
+    if numeric_columns and categorical_columns:
+
+        category_col = categorical_columns[0]
+        value_col = numeric_columns[0]
+
+        fig = px.bar(
+            df,
+            x=category_col,
+            y=value_col,
+            title=f"{value_col.replace('_', ' ').title()} by {category_col.replace('_', ' ').title()}"
+        )
+
         return fig
 
     return None

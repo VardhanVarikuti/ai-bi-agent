@@ -124,11 +124,11 @@ if query:
                 col1, col2 = st.columns(2)
 
                 col1.metric("Revenue Growth", f"{growth}%")
-                col2.dataframe(df, width='stretch')
+                col2.dataframe(df, use_container_width=True)
 
                 fig = generate_chart(df)
                 if fig:
-                    st.plotly_chart(fig, width='stretch')
+                    st.plotly_chart(fig, use_container_width=True)
 
         # ==========================================================
         # DEFAULT PATH (LLM → SQL → Chart/KPI)
@@ -153,9 +153,9 @@ if query:
             else:
                 fig = generate_chart(df)
                 if fig:
-                    st.plotly_chart(fig, width='stretch')
+                    st.plotly_chart(fig, use_container_width=True)
 
-                st.dataframe(df, width='stretch')
+                st.dataframe(df, use_container_width=True)
 
         # ==========================================================
         # SQL PREVIEW TOGGLE
