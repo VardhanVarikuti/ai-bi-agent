@@ -128,59 +128,72 @@ with st.sidebar.expander("🗄 Database Info"):
 
 def resolve_schema(query):
     """
-    Resolve the database schema required for a question.
+    Resolve only the database schema required for a question.
 
     Priority:
+        1. ChromaDB semantic retrieval
+        2. Targeted PostgreSQL metadata fallback
 
-    1. ChromaDB semantic retrieval
-    2. PostgreSQL targeted metadata fallback
-
-    IMPORTANT:
-    The complete database schema is never sent to the LLM
-    as a fallback.
+    The complete database schema is never sent to the LLM.
     """
 
+    if not query or not query.strip():
+        return None, None
+
     # ------------------------------------------------------
-    # 1. Try semantic schema retrieval
+    # 1. Try ChromaDB semantic retrieval
     # ------------------------------------------------------
 
     schema_context = retrieve_schema(
-        query,
+        query.strip(),
         n_results=5
     )
 
-    if schema_context:
-
-        return schema_context, "chroma"
-
+    if schema_context and schema_context.strip():
+        return schema_context.strip(), "chroma"
 
     # ------------------------------------------------------
-    # 2. ChromaDB failed / insufficient result
+    # 2. ChromaDB returned nothing
     #
-    # Fall back to targeted PostgreSQL metadata retrieval.
+    # Extract meaningful database-related terms.
     # ------------------------------------------------------
 
-    search_terms = re.findall(
-        r"[a-zA-Z_]+",
-        query.lower()
-    )
+    stop_words = {
+        "how", "many", "much", "what", "which", "who",
+        "show", "give", "tell", "me", "do", "does",
+        "did", "we", "have", "has", "the", "a", "an",
+        "is", "are", "was", "were", "for", "of", "in",
+        "on", "by", "to", "from", "and", "or", "with",
+        "that", "this", "those", "these", "their",
+        "there", "same", "please", "can", "you"
+    }
+
+    search_terms = [
+        term
+        for term in re.findall(
+            r"[a-zA-Z_]+",
+            query.lower()
+        )
+        if term not in stop_words
+    ]
+
+    # ------------------------------------------------------
+    # 3. Targeted PostgreSQL metadata fallback
+    # ------------------------------------------------------
 
     schema_context = get_relevant_schema(
         search_terms,
         max_tables=8
     )
 
-    if schema_context:
-
-        return schema_context, "postgres"
-
+    if schema_context and schema_context.strip():
+        return schema_context.strip(), "postgres"
 
     # ------------------------------------------------------
-    # 3. Nothing relevant found
+    # 4. No relevant schema found
     # ------------------------------------------------------
 
     return None, None
-
 
 # ==========================================================
 # INPUT
