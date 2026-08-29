@@ -1,15 +1,31 @@
-import streamlit as st
 import re
-import pandas as pd
+
+import streamlit as st
 
 from agent.sql_generator import generate_sql
-from agent.db import run_query, get_schema
+from agent.db import run_query, get_relevant_schema
 from analytics.kpi import compute_growth
 from analytics.charts import generate_chart
 from analytics.insights import generate_insight
 from memory.vector_store import retrieve_context, store_interaction
+from memory.schema_store import sync_schema, retrieve_schema
 from agent.intent_classifier import classify_intent
 
+
+# ==========================================================
+# PAGE CONFIG
+# ==========================================================
+
+st.set_page_config(
+    page_title="AI BI Agent",
+    page_icon="📊",
+    layout="wide"
+)
+
+
+# ==========================================================
+# SESSION STATE
+# ==========================================================
 
 if "query_state" not in st.session_state:
     st.session_state.query_state = {}
@@ -17,170 +33,655 @@ if "query_state" not in st.session_state:
 if "query_history" not in st.session_state:
     st.session_state.query_history = []
 
-# -----------------------------
-# Page Config
-# -----------------------------
-st.set_page_config(
-    page_title="AI BI Agent",
-    page_icon="📊",
-    layout="wide"
-)
+if "last_processed_query" not in st.session_state:
+    st.session_state.last_processed_query = None
 
-st.title("📊 AI-Powered Business Intelligence Agent")
-st.markdown("Ask business questions in natural language.")
+
+# ==========================================================
+# SCHEMA INITIALIZATION
+# ==========================================================
 
 @st.cache_resource
-def load_schema():
-    return get_schema()
+def initialize_schema():
+    """
+    Synchronize the live PostgreSQL schema with ChromaDB.
 
-schema = load_schema()
+    PostgreSQL is the source of truth.
+    ChromaDB is the semantic schema index.
+    """
 
-# -----------------------------
-# Sidebar - Query History
-# -----------------------------
+    return sync_schema()
+
+
+try:
+    schema_count = initialize_schema()
+
+except Exception as e:
+
+    schema_count = 0
+
+    st.error(
+        "Unable to initialize the database schema."
+    )
+
+    with st.expander("Database initialization error"):
+        st.code(str(e))
+
+    st.stop()
+
+
+# ==========================================================
+# HEADER
+# ==========================================================
+
+st.title("📊 AI-Powered Business Intelligence Agent")
+
+st.markdown(
+    "Ask business questions in natural language."
+)
+
+
+# ==========================================================
+# SIDEBAR
+# ==========================================================
+
 st.sidebar.title("🧠 Query History")
 
+
 if st.session_state.query_history:
-    for i, item in enumerate(reversed(st.session_state.query_history)):
-        st.sidebar.markdown(f"**Q{i+1}:** {item['question']}")
+
+    for i, item in enumerate(
+        reversed(st.session_state.query_history)
+    ):
+
+        st.sidebar.markdown(
+            f"**Q{i + 1}:** {item['question']}"
+        )
+
 else:
+
     st.sidebar.write("No queries yet.")
 
+
 if st.sidebar.button("🗑 Clear History"):
+
     st.session_state.query_history = []
+    st.session_state.query_state = {}
 
-# -----------------------------
-# Input Box
-# -----------------------------
-query = st.text_input("Ask a question:")
+    st.rerun()
 
-# -----------------------------
-# Main Logic
-# -----------------------------
-if query:
 
-    context = retrieve_context(query)
+# ----------------------------------------------------------
+# Database Information
+# ----------------------------------------------------------
 
-    intent = classify_intent(query, context)
+with st.sidebar.expander("🗄 Database Info"):
+
+    st.write(
+        f"Schema tables indexed: **{schema_count}**"
+    )
+
+
+# ==========================================================
+# SCHEMA RESOLUTION
+# ==========================================================
+
+def resolve_schema(query):
+    """
+    Resolve the database schema required for a question.
+
+    Priority:
+
+    1. ChromaDB semantic retrieval
+    2. PostgreSQL targeted metadata fallback
+
+    IMPORTANT:
+    The complete database schema is never sent to the LLM
+    as a fallback.
+    """
+
+    # ------------------------------------------------------
+    # 1. Try semantic schema retrieval
+    # ------------------------------------------------------
+
+    schema_context = retrieve_schema(
+        query,
+        n_results=5
+    )
+
+    if schema_context:
+
+        return schema_context, "chroma"
+
+
+    # ------------------------------------------------------
+    # 2. ChromaDB failed / insufficient result
+    #
+    # Fall back to targeted PostgreSQL metadata retrieval.
+    # ------------------------------------------------------
+
+    search_terms = re.findall(
+        r"[a-zA-Z_]+",
+        query.lower()
+    )
+
+    schema_context = get_relevant_schema(
+        search_terms,
+        max_tables=8
+    )
+
+    if schema_context:
+
+        return schema_context, "postgres"
+
+
+    # ------------------------------------------------------
+    # 3. Nothing relevant found
+    # ------------------------------------------------------
+
+    return None, None
+
+
+# ==========================================================
+# INPUT
+# ==========================================================
+
+query = st.text_input(
+    "Ask a question:"
+)
+
+
+# ==========================================================
+# MAIN PIPELINE
+# ==========================================================
+
+if (
+    query
+    and query.strip()
+    != st.session_state.last_processed_query
+):
+
+    # ------------------------------------------------------
+    # Preserve original user question
+    # ------------------------------------------------------
+
+    original_query = query.strip()
+
+    # ------------------------------------------------------
+    # Retrieve conversational memory
+    # ------------------------------------------------------
+
+    conversation_context = retrieve_context(
+        original_query
+    )
+
+
+    # ------------------------------------------------------
+    # Intent classification
+    # ------------------------------------------------------
+
+    try:
+
+        intent = classify_intent(
+            original_query,
+            conversation_context
+        )
+
+    except Exception as e:
+
+        st.error(
+            "Unable to determine the query intent."
+        )
+
+        with st.expander("Intent classification error"):
+            st.code(str(e))
+
+        st.stop()
+
+
+    # ======================================================
+    # CONVERSATIONAL QUERY
+    # ======================================================
 
     if intent == "conversational":
-        st.write("👋 Hello! I’m your AI BI Assistant.")
-        st.markdown("""
-    You can ask me:
-    - Show revenue by region  
-    - Compare 2017 and 2018 revenue  
-    - Show monthly sales trend  
-    """)
+
+        st.write(
+            "👋 Hello! I’m your AI BI Assistant."
+        )
+
+        st.markdown(
+            """
+            I can help you analyze the business data.
+
+            Try questions like:
+
+            - Show revenue by region
+            - What is total revenue?
+            - Show monthly revenue trend
+            - Compare 2017 and 2018 revenue
+            - Which region had the lowest sales in 2018?
+            - Show top 5 product categories by revenue
+            """
+        )
+
+        st.session_state.last_processed_query = (
+            original_query
+        )
+
         st.stop()
+
+
+    # ======================================================
+    # ANALYTICAL QUERY
+    # ======================================================
 
     with st.spinner("Analyzing data..."):
 
-        years = re.findall(r"\b(20\d{2})\b", query)
+        # --------------------------------------------------
+        # Resolve conversational references
+        # --------------------------------------------------
 
-        # ----------------------------------------------------------
-        # Resolve structured year references (e.g., "that year")
-        # ----------------------------------------------------------
-        if "that year" in query.lower() and "year" in st.session_state.query_state:
-            resolved_year = st.session_state.query_state["year"]
-            query = query.lower().replace("that year", str(resolved_year))
+        resolved_query = original_query
 
-        # Extract years again after possible replacement
-        years = re.findall(r"\b(20\d{2})\b", query)
+        lower_query = original_query.lower()
 
-        # Store latest year in structured state
+
+        # --------------------------------------------------
+        # Resolve "that year"
+        # --------------------------------------------------
+
+        if (
+            "that year" in lower_query
+            and "year" in st.session_state.query_state
+        ):
+
+            resolved_year = (
+                st.session_state.query_state["year"]
+            )
+
+            resolved_query = re.sub(
+                r"\bthat year\b",
+                str(resolved_year),
+                resolved_query,
+                flags=re.IGNORECASE
+            )
+
+
+        # --------------------------------------------------
+        # Extract years
+        # --------------------------------------------------
+
+        years = re.findall(
+            r"\b(20\d{2})\b",
+            resolved_query
+        )
+
+
+        # --------------------------------------------------
+        # Store latest year
+        # --------------------------------------------------
+
         if years:
-            st.session_state.query_state["year"] = int(years[-1])
+
+            st.session_state.query_state["year"] = (
+                int(years[-1])
+            )
 
 
-        # ==========================================================
-        # GROWTH OVERRIDE LOGIC (Deterministic KPI Computation)
-        # ==========================================================
-        if "growth" in query.lower() and len(years) == 2:
+        # ==================================================
+        # SCHEMA RETRIEVAL
+        # ==================================================
+
+        schema_context, schema_source = resolve_schema(
+            resolved_query
+        )
+
+
+        # --------------------------------------------------
+        # Stop if schema cannot be resolved
+        # --------------------------------------------------
+
+        if not schema_context:
+
+            st.error(
+                "I couldn't identify the relevant database "
+                "schema for this question. Please try "
+                "rephrasing your question."
+            )
+
+            st.session_state.last_processed_query = (
+                original_query
+            )
+
+            st.stop()
+
+
+        # --------------------------------------------------
+        # Optional debugging information
+        # --------------------------------------------------
+
+        if schema_source == "postgres":
+
+            st.caption(
+                "ℹ️ Schema retrieved using PostgreSQL "
+                "metadata fallback."
+            )
+
+
+        # ==================================================
+        # GROWTH OVERRIDE
+        # ==================================================
+
+        if (
+            "growth" in resolved_query.lower()
+            and len(years) == 2
+        ):
 
             year1 = int(years[0])
             year2 = int(years[1])
 
+
             sql = f"""
-            SELECT 
-                EXTRACT(YEAR FROM order_date) AS year,
-                SUM(price * quantity) AS revenue
-            FROM orders
-            WHERE EXTRACT(YEAR FROM order_date) IN ({year1}, {year2})
-            GROUP BY year
-            ORDER BY year;
-            """
+SELECT
+    EXTRACT(YEAR FROM order_date) AS year,
+    SUM(price * quantity) AS revenue
+FROM orders
+WHERE EXTRACT(YEAR FROM order_date)
+      IN ({year1}, {year2})
+GROUP BY year
+ORDER BY year;
+"""
+
+
+            # ------------------------------------------------
+            # Execute growth query
+            # ------------------------------------------------
 
             try:
+
                 df = run_query(sql)
+
             except Exception as e:
-                st.error("Query execution failed.")
+
+                st.error(
+                    "Query execution failed."
+                )
+
+                with st.expander(
+                    "🔎 Show Generated SQL"
+                ):
+
+                    st.code(
+                        sql,
+                        language="sql"
+                    )
+
+                st.error(str(e))
+
+                st.session_state.last_processed_query = (
+                    original_query
+                )
+
                 st.stop()
 
+
+            # ------------------------------------------------
+            # Display growth result
+            # ------------------------------------------------
+
             if df.empty:
-                st.warning("No data returned for this query.")
+
+                st.warning(
+                    "No data returned for this query."
+                )
+
             else:
-                growth = compute_growth(df, year1, year2)
+
+                growth = compute_growth(
+                    df,
+                    year1,
+                    year2
+                )
 
                 col1, col2 = st.columns(2)
 
-                col1.metric("Revenue Growth", f"{growth}%")
-                col2.dataframe(df, use_container_width=True)
+                col1.metric(
+                    "Revenue Growth",
+                    f"{growth}%"
+                )
+
+                col2.dataframe(
+                    df,
+                    use_container_width=True
+                )
 
                 fig = generate_chart(df)
-                if fig:
-                    st.plotly_chart(fig, use_container_width=True)
 
-        # ==========================================================
-        # DEFAULT PATH (LLM → SQL → Chart/KPI)
-        # ==========================================================
+                if fig:
+
+                    st.plotly_chart(
+                        fig,
+                        use_container_width=True
+                    )
+
+
+        # ==================================================
+        # DEFAULT SQL GENERATION
+        # ==================================================
+
         else:
 
-            sql = generate_sql(query, schema)
-            df = run_query(sql)
+            try:
+
+                sql = generate_sql(
+                    resolved_query,
+                    schema_context
+                )
+
+            except Exception as e:
+
+                st.error(
+                    "SQL generation failed."
+                )
+
+                with st.expander(
+                    "SQL generation error"
+                ):
+
+                    st.code(str(e))
+
+                st.session_state.last_processed_query = (
+                    original_query
+                )
+
+                st.stop()
+
+
+            # ------------------------------------------------
+            # Execute SQL
+            # ------------------------------------------------
+
+            try:
+
+                df = run_query(sql)
+
+            except Exception as e:
+
+                st.error(
+                    "The generated SQL could not be executed."
+                )
+
+                with st.expander(
+                    "🔎 Show Generated SQL"
+                ):
+
+                    st.code(
+                        sql,
+                        language="sql"
+                    )
+
+                st.error(str(e))
+
+                st.session_state.last_processed_query = (
+                    original_query
+                )
+
+                st.stop()
+
+
+            # ==================================================
+            # DISPLAY RESULT
+            # ==================================================
 
             if df.empty:
-                st.warning("No data returned for this query.")
 
-            elif len(df) == 1 and len(df.columns) == 1:
+                st.warning(
+                    "No data returned for this query."
+                )
+
+
+            # --------------------------------------------------
+            # Single numeric KPI
+            # --------------------------------------------------
+
+            elif (
+                len(df) == 1
+                and len(df.columns) == 1
+            ):
+
                 value = df.iloc[0, 0]
 
-                # Format nicely
-                if isinstance(value, (int, float)):
-                    st.metric(df.columns[0], f"{value:,.2f}")
+                if isinstance(
+                    value,
+                    (int, float)
+                ):
+
+                    st.metric(
+                        df.columns[0],
+                        f"{value:,.2f}"
+                    )
+
                 else:
-                    st.metric(df.columns[0], value)
+
+                    st.metric(
+                        df.columns[0],
+                        str(value)
+                    )
+
+
+            # --------------------------------------------------
+            # Chart + Data
+            # --------------------------------------------------
 
             else:
+
                 fig = generate_chart(df)
+
                 if fig:
-                    st.plotly_chart(fig, use_container_width=True)
 
-                st.dataframe(df, use_container_width=True)
+                    st.plotly_chart(
+                        fig,
+                        use_container_width=True
+                    )
 
-        # ==========================================================
-        # SQL PREVIEW TOGGLE
-        # ==========================================================
-        with st.expander("🔎 Show Generated SQL"):
-            st.code(sql, language="sql")
+                st.dataframe(
+                    df,
+                    use_container_width=True
+                )
 
-        # ==========================================================
+
+        # ==================================================
+        # SQL PREVIEW
+        # ==================================================
+
+        if "sql" in locals():
+
+            with st.expander(
+                "🔎 Show Generated SQL"
+            ):
+
+                st.code(
+                    sql,
+                    language="sql"
+                )
+
+
+        # ==================================================
         # EXECUTIVE SUMMARY
-        # ==========================================================
+        # ==================================================
+
         if not df.empty:
+
             st.divider()
-            st.subheader("📈 Executive Summary")
 
-            insight = generate_insight(query, df)
-            st.markdown(insight)
+            st.subheader(
+                "📈 Executive Summary"
+            )
 
-            # Store interaction in vector memory
-            store_interaction(query, sql, insight)
 
-            # Store in sidebar history
-            st.session_state.query_history.append({
-                "question": query,
-                "sql": sql
-            })
+            # ------------------------------------------------
+            # Generate insight
+            # ------------------------------------------------
 
-        else:
-            st.warning("No data returned for this query.")
+            try:
+
+                insight = generate_insight(
+                    resolved_query,
+                    df
+                )
+
+                st.markdown(
+                    insight
+                )
+
+            except Exception as e:
+
+                insight = (
+                    "Unable to generate an executive "
+                    "summary for this result."
+                )
+
+                st.warning(
+                    f"Insight generation failed: {e}"
+                )
+
+
+            # ------------------------------------------------
+            # Store interaction in conversational memory
+            # ------------------------------------------------
+
+            try:
+
+                store_interaction(
+                    original_query,
+                    sql,
+                    insight
+                )
+
+            except Exception as e:
+
+                st.warning(
+                    "Unable to store conversation memory."
+                )
+
+
+            # ------------------------------------------------
+            # Store query history
+            # ------------------------------------------------
+
+            st.session_state.query_history.append(
+                {
+                    "question": original_query,
+                    "resolved_question": resolved_query,
+                    "sql": sql
+                }
+            )
+
+
+    # ======================================================
+    # MARK QUERY AS PROCESSED
+    # ======================================================
+
+    st.session_state.last_processed_query = (
+        original_query
+    )
