@@ -2,27 +2,97 @@ from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
 
-# Use local embeddings (free)
+
+# ==========================================================
+# EMBEDDING MODEL
+# ==========================================================
+
 embedding_model = HuggingFaceEmbeddings(
     model_name="sentence-transformers/all-MiniLM-L6-v2"
 )
 
-vector_store = Chroma(
-    collection_name="ai_bi_memory",
-    embedding_function=embedding_model,
-    persist_directory="./chroma_memory"
-)
 
-def store_interaction(question, sql, summary):
-    content = f"""
-    User Question: {question}
-    SQL: {sql}
-    Summary: {summary}
+# ==========================================================
+# SESSION VECTOR STORE
+# ==========================================================
+
+def create_vector_store():
     """
-    doc = Document(page_content=content)
-    vector_store.add_documents([doc])
-    # vector_store.persist()
+    Create an in-memory Chroma vector store.
 
-def retrieve_context(query, k=3):
-    results = vector_store.similarity_search(query, k=k)
-    return "\n\n".join([r.page_content for r in results])
+    This store exists only while the application session is active.
+    No conversation data is persisted to disk.
+    """
+
+    return Chroma(
+        collection_name="ai_bi_memory",
+        embedding_function=embedding_model
+    )
+
+
+# ==========================================================
+# STORE INTERACTION
+# ==========================================================
+
+def store_interaction(
+    vector_store,
+    question,
+    sql,
+    summary
+):
+    """
+    Store an interaction in the current session's vector memory.
+    """
+
+    content = f"""
+User Question:
+{question}
+
+Generated SQL:
+{sql}
+
+Executive Summary:
+{summary}
+"""
+
+    document = Document(
+        page_content=content,
+        metadata={
+            "type": "interaction"
+        }
+    )
+
+    vector_store.add_documents(
+        [document]
+    )
+
+
+# ==========================================================
+# RETRIEVE CONTEXT
+# ==========================================================
+
+def retrieve_context(
+    vector_store,
+    query,
+    k=3
+):
+    """
+    Retrieve semantically relevant interactions
+    from the current session only.
+    """
+
+    if vector_store is None:
+        return ""
+
+    results = vector_store.similarity_search(
+        query,
+        k=k
+    )
+
+    if not results:
+        return ""
+
+    return "\n\n".join(
+        result.page_content
+        for result in results
+    )

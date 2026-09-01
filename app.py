@@ -7,8 +7,18 @@ from agent.db import run_query, get_relevant_schema
 from analytics.kpi import compute_growth
 from analytics.charts import generate_chart
 from analytics.insights import generate_insight
-from memory.vector_store import retrieve_context, store_interaction
-from memory.schema_store import sync_schema, retrieve_schema
+
+from memory.vector_store import (
+    retrieve_context,
+    store_interaction,
+    create_vector_store
+)
+
+from memory.schema_store import (
+    sync_schema,
+    retrieve_schema
+)
+
 from agent.intent_classifier import classify_intent
 
 
@@ -24,7 +34,7 @@ st.set_page_config(
 
 
 # ==========================================================
-# SESSION STATE
+# SESSION STATE INITIALIZATION
 # ==========================================================
 
 if "query_state" not in st.session_state:
@@ -35,6 +45,14 @@ if "query_history" not in st.session_state:
 
 if "last_processed_query" not in st.session_state:
     st.session_state.last_processed_query = None
+
+
+# ==========================================================
+# SESSION-LEVEL VECTOR STORE
+# ==========================================================
+
+if "vector_store" not in st.session_state:
+    st.session_state.vector_store = create_vector_store()
 
 
 # ==========================================================
@@ -54,6 +72,7 @@ def initialize_schema():
 
 
 try:
+
     schema_count = initialize_schema()
 
 except Exception as e:
@@ -64,7 +83,9 @@ except Exception as e:
         "Unable to initialize the database schema."
     )
 
-    with st.expander("Database initialization error"):
+    with st.expander(
+        "Database initialization error"
+    ):
         st.code(str(e))
 
     st.stop()
@@ -74,7 +95,9 @@ except Exception as e:
 # HEADER
 # ==========================================================
 
-st.title("📊 AI-Powered Business Intelligence Agent")
+st.title(
+    "AI-Powered Business Intelligence Assistant"
+)
 
 st.markdown(
     "Ask business questions in natural language."
@@ -85,7 +108,9 @@ st.markdown(
 # SIDEBAR
 # ==========================================================
 
-st.sidebar.title("🧠 Query History")
+st.sidebar.title(
+    "🧠 Query History"
+)
 
 
 if st.session_state.query_history:
@@ -100,22 +125,43 @@ if st.session_state.query_history:
 
 else:
 
-    st.sidebar.write("No queries yet.")
+    st.sidebar.write(
+        "No queries yet."
+    )
 
 
-if st.sidebar.button("🗑 Clear History"):
+# ==========================================================
+# CLEAR CONVERSATION
+# ==========================================================
 
+if st.sidebar.button(
+    "🗑 Clear Conversation"
+):
+
+    # Clear sidebar history
     st.session_state.query_history = []
+
+    # Clear structured conversation state
     st.session_state.query_state = {}
+
+    # Reset processed query
+    st.session_state.last_processed_query = None
+
+    # Create a fresh session-only vector store
+    st.session_state.vector_store = (
+        create_vector_store()
+    )
 
     st.rerun()
 
 
-# ----------------------------------------------------------
-# Database Information
-# ----------------------------------------------------------
+# ==========================================================
+# DATABASE INFORMATION
+# ==========================================================
 
-with st.sidebar.expander("🗄 Database Info"):
+with st.sidebar.expander(
+    "🗄 Database Info"
+):
 
     st.write(
         f"Schema tables indexed: **{schema_count}**"
@@ -127,10 +173,12 @@ with st.sidebar.expander("🗄 Database Info"):
 # ==========================================================
 
 def resolve_schema(query):
+
     """
     Resolve only the database schema required for a question.
 
     Priority:
+
         1. ChromaDB semantic retrieval
         2. Targeted PostgreSQL metadata fallback
 
@@ -138,7 +186,9 @@ def resolve_schema(query):
     """
 
     if not query or not query.strip():
+
         return None, None
+
 
     # ------------------------------------------------------
     # 1. Try ChromaDB semantic retrieval
@@ -149,58 +199,107 @@ def resolve_schema(query):
         n_results=5
     )
 
-    if schema_context and schema_context.strip():
-        return schema_context.strip(), "chroma"
+    if (
+        schema_context
+        and schema_context.strip()
+    ):
+
+        return (
+            schema_context.strip(),
+            "chroma"
+        )
+
 
     # ------------------------------------------------------
-    # 2. ChromaDB returned nothing
-    #
-    # Extract meaningful database-related terms.
+    # 2. Extract meaningful search terms
     # ------------------------------------------------------
 
     stop_words = {
-        "how", "many", "much", "what", "which", "who",
-        "show", "give", "tell", "me", "do", "does",
-        "did", "we", "have", "has", "the", "a", "an",
-        "is", "are", "was", "were", "for", "of", "in",
-        "on", "by", "to", "from", "and", "or", "with",
-        "that", "this", "those", "these", "their",
-        "there", "same", "please", "can", "you"
+
+        "how", "many", "much", "what",
+        "which", "who",
+
+        "show", "give", "tell",
+        "me",
+
+        "do", "does", "did",
+        "we", "have", "has",
+
+        "the", "a", "an",
+
+        "is", "are", "was", "were",
+
+        "for", "of", "in",
+        "on", "by", "to",
+        "from",
+
+        "and", "or", "with",
+
+        "that", "this",
+        "those", "these",
+
+        "their", "there",
+        "same",
+
+        "please", "can", "you"
     }
 
+
     search_terms = [
+
         term
+
         for term in re.findall(
             r"[a-zA-Z_]+",
             query.lower()
         )
+
         if term not in stop_words
     ]
 
+
     # ------------------------------------------------------
-    # 3. Targeted PostgreSQL metadata fallback
+    # 3. PostgreSQL metadata fallback
     # ------------------------------------------------------
 
     schema_context = get_relevant_schema(
+
         search_terms,
+
         max_tables=8
     )
 
-    if schema_context and schema_context.strip():
-        return schema_context.strip(), "postgres"
+
+    if (
+        schema_context
+        and schema_context.strip()
+    ):
+
+        return (
+
+            schema_context.strip(),
+
+            "postgres"
+        )
+
 
     # ------------------------------------------------------
-    # 4. No relevant schema found
+    # 4. Nothing found
     # ------------------------------------------------------
 
     return None, None
 
+
 # ==========================================================
-# INPUT
+# USER INPUT
 # ==========================================================
 
 query = st.text_input(
     "Ask a question:"
+)
+
+submit_query = st.button(
+    "Analyze"
 )
 
 
@@ -208,23 +307,23 @@ query = st.text_input(
 # MAIN PIPELINE
 # ==========================================================
 
-if (
-    query
-    and query.strip()
-    != st.session_state.last_processed_query
-):
+if submit_query and query.strip():
 
     # ------------------------------------------------------
-    # Preserve original user question
+    # Preserve original query
     # ------------------------------------------------------
 
     original_query = query.strip()
 
+
     # ------------------------------------------------------
-    # Retrieve conversational memory
+    # Retrieve session conversation context
     # ------------------------------------------------------
 
     conversation_context = retrieve_context(
+
+        st.session_state.vector_store,
+
         original_query
     )
 
@@ -236,7 +335,9 @@ if (
     try:
 
         intent = classify_intent(
+
             original_query,
+
             conversation_context
         )
 
@@ -246,8 +347,13 @@ if (
             "Unable to determine the query intent."
         )
 
-        with st.expander("Intent classification error"):
-            st.code(str(e))
+        with st.expander(
+            "Intent classification error"
+        ):
+
+            st.code(
+                str(e)
+            )
 
         st.stop()
 
@@ -259,21 +365,21 @@ if (
     if intent == "conversational":
 
         st.write(
-            "👋 Hello! I’m your AI BI Assistant."
+            "👋 Hello! I'm your AI BI Assistant."
         )
 
         st.markdown(
             """
-            I can help you analyze the business data.
+I can help you analyze the business data.
 
-            Try questions like:
+Try questions like:
 
-            - Show revenue by region
-            - What is total revenue?
-            - Show monthly revenue trend
-            - Compare 2017 and 2018 revenue
-            - Which region had the lowest sales in 2018?
-            - Show top 5 product categories by revenue
+- Show revenue by region
+- What is total revenue?
+- Show monthly revenue trend
+- Compare 2017 and 2018 revenue
+- Which region had the lowest sales in 2018?
+- Show top 5 product categories by revenue
             """
         )
 
@@ -288,7 +394,10 @@ if (
     # ANALYTICAL QUERY
     # ======================================================
 
-    with st.spinner("Analyzing data..."):
+    with st.spinner(
+        "Analyzing data..."
+    ):
+
 
         # --------------------------------------------------
         # Resolve conversational references
@@ -304,18 +413,32 @@ if (
         # --------------------------------------------------
 
         if (
+
             "that year" in lower_query
-            and "year" in st.session_state.query_state
+
+            and
+
+            "year"
+            in st.session_state.query_state
+
         ):
 
             resolved_year = (
-                st.session_state.query_state["year"]
+
+                st.session_state.query_state[
+                    "year"
+                ]
             )
 
+
             resolved_query = re.sub(
+
                 r"\bthat year\b",
+
                 str(resolved_year),
+
                 resolved_query,
+
                 flags=re.IGNORECASE
             )
 
@@ -325,7 +448,9 @@ if (
         # --------------------------------------------------
 
         years = re.findall(
+
             r"\b(20\d{2})\b",
+
             resolved_query
         )
 
@@ -336,17 +461,20 @@ if (
 
         if years:
 
-            st.session_state.query_state["year"] = (
-                int(years[-1])
-            )
+            st.session_state.query_state[
+                "year"
+            ] = int(years[-1])
 
 
         # ==================================================
         # SCHEMA RETRIEVAL
         # ==================================================
 
-        schema_context, schema_source = resolve_schema(
-            resolved_query
+        schema_context, schema_source = (
+
+            resolve_schema(
+                resolved_query
+            )
         )
 
 
@@ -357,20 +485,16 @@ if (
         if not schema_context:
 
             st.error(
-                "I couldn't identify the relevant database "
-                "schema for this question. Please try "
-                "rephrasing your question."
-            )
-
-            st.session_state.last_processed_query = (
-                original_query
+                "I couldn't identify the relevant "
+                "database schema for this question. "
+                "Please try rephrasing your question."
             )
 
             st.stop()
 
 
         # --------------------------------------------------
-        # Optional debugging information
+        # PostgreSQL fallback information
         # --------------------------------------------------
 
         if schema_source == "postgres":
@@ -386,12 +510,23 @@ if (
         # ==================================================
 
         if (
-            "growth" in resolved_query.lower()
-            and len(years) == 2
+
+            "growth"
+            in resolved_query.lower()
+
+            and
+
+            len(years) == 2
+
         ):
 
-            year1 = int(years[0])
-            year2 = int(years[1])
+            year1 = int(
+                years[0]
+            )
+
+            year2 = int(
+                years[1]
+            )
 
 
             sql = f"""
@@ -402,7 +537,7 @@ FROM orders
 WHERE EXTRACT(YEAR FROM order_date)
       IN ({year1}, {year2})
 GROUP BY year
-ORDER BY year;
+ORDER BY year
 """
 
 
@@ -412,7 +547,9 @@ ORDER BY year;
 
             try:
 
-                df = run_query(sql)
+                df = run_query(
+                    sql
+                )
 
             except Exception as e:
 
@@ -429,10 +566,8 @@ ORDER BY year;
                         language="sql"
                     )
 
-                st.error(str(e))
-
-                st.session_state.last_processed_query = (
-                    original_query
+                st.error(
+                    str(e)
                 )
 
                 st.stop()
@@ -451,29 +586,47 @@ ORDER BY year;
             else:
 
                 growth = compute_growth(
+
                     df,
+
                     year1,
+
                     year2
                 )
 
-                col1, col2 = st.columns(2)
+
+                col1, col2 = st.columns(
+                    2
+                )
+
 
                 col1.metric(
+
                     "Revenue Growth",
+
                     f"{growth}%"
                 )
 
+
                 col2.dataframe(
+
                     df,
+
                     use_container_width=True
                 )
 
-                fig = generate_chart(df)
+
+                fig = generate_chart(
+                    df
+                )
+
 
                 if fig:
 
                     st.plotly_chart(
+
                         fig,
+
                         use_container_width=True
                     )
 
@@ -487,7 +640,9 @@ ORDER BY year;
             try:
 
                 sql = generate_sql(
+
                     resolved_query,
+
                     schema_context
                 )
 
@@ -501,11 +656,9 @@ ORDER BY year;
                     "SQL generation error"
                 ):
 
-                    st.code(str(e))
-
-                st.session_state.last_processed_query = (
-                    original_query
-                )
+                    st.code(
+                        str(e)
+                    )
 
                 st.stop()
 
@@ -516,7 +669,9 @@ ORDER BY year;
 
             try:
 
-                df = run_query(sql)
+                df = run_query(
+                    sql
+                )
 
             except Exception as e:
 
@@ -529,14 +684,14 @@ ORDER BY year;
                 ):
 
                     st.code(
+
                         sql,
+
                         language="sql"
                     )
 
-                st.error(str(e))
-
-                st.session_state.last_processed_query = (
-                    original_query
+                st.error(
+                    str(e)
                 )
 
                 st.stop()
@@ -554,15 +709,24 @@ ORDER BY year;
 
 
             # --------------------------------------------------
-            # Single numeric KPI
+            # Single KPI
             # --------------------------------------------------
 
             elif (
+
                 len(df) == 1
-                and len(df.columns) == 1
+
+                and
+
+                len(df.columns) == 1
+
             ):
 
-                value = df.iloc[0, 0]
+                value = df.iloc[
+                    0,
+                    0
+                ]
+
 
                 if isinstance(
                     value,
@@ -570,14 +734,18 @@ ORDER BY year;
                 ):
 
                     st.metric(
+
                         df.columns[0],
+
                         f"{value:,.2f}"
                     )
 
                 else:
 
                     st.metric(
+
                         df.columns[0],
+
                         str(value)
                     )
 
@@ -588,17 +756,25 @@ ORDER BY year;
 
             else:
 
-                fig = generate_chart(df)
+                fig = generate_chart(
+                    df
+                )
+
 
                 if fig:
 
                     st.plotly_chart(
+
                         fig,
+
                         use_container_width=True
                     )
 
+
                 st.dataframe(
+
                     df,
+
                     use_container_width=True
                 )
 
@@ -607,16 +783,16 @@ ORDER BY year;
         # SQL PREVIEW
         # ==================================================
 
-        if "sql" in locals():
+        with st.expander(
+            "🔎 Show Generated SQL"
+        ):
 
-            with st.expander(
-                "🔎 Show Generated SQL"
-            ):
+            st.code(
 
-                st.code(
-                    sql,
-                    language="sql"
-                )
+                sql,
+
+                language="sql"
+            )
 
 
         # ==================================================
@@ -639,7 +815,9 @@ ORDER BY year;
             try:
 
                 insight = generate_insight(
+
                     resolved_query,
+
                     df
                 )
 
@@ -660,21 +838,26 @@ ORDER BY year;
 
 
             # ------------------------------------------------
-            # Store interaction in conversational memory
+            # Store interaction in session memory
             # ------------------------------------------------
 
             try:
 
                 store_interaction(
+
+                    st.session_state.vector_store,
+
                     original_query,
+
                     sql,
+
                     insight
                 )
 
             except Exception as e:
 
                 st.warning(
-                    "Unable to store conversation memory."
+                    f"Unable to store conversation memory: {e}"
                 )
 
 
@@ -683,9 +866,13 @@ ORDER BY year;
             # ------------------------------------------------
 
             st.session_state.query_history.append(
+
                 {
+
                     "question": original_query,
+
                     "resolved_question": resolved_query,
+
                     "sql": sql
                 }
             )

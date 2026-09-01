@@ -7,7 +7,7 @@ from agent.db import get_schema
 # ChromaDB Configuration
 # ==========================================================
 
-CHROMA_PATH = "chroma_db"
+CHROMA_PATH = "chroma_schema_db"
 
 client = chromadb.PersistentClient(
     path=CHROMA_PATH

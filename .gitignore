@@ -2,8 +2,10 @@
 .venv/
 .env
 
+
+
 # Chroma Vector DB
-chroma_memory/
+chroma_schema_db/
 
 # Python cache
 __pycache__/
@@ -11,6 +13,7 @@ __pycache__/
 
 # Mac
 .DS_Store
+agent/.DS_Store
 
 # Streamlit cache
 .streamlit/
